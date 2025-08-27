@@ -1,235 +1,99 @@
-import React from "react";
-import { AlertsSection } from "./AlertsSection";
-import AlertsHeader from "./AlertsHeader";
-import CreateAlertModal from "./CreateAlertModal";
-import EditAlertModal from "./EditAlertModal";
 
+import React, { useState, useEffect } from "react";
+import TodoInput from "./components/TodoInput";
+import TodoList from "./components/TodoList";
 
-interface Alert {
-	discord_webhook: string;
-	id: number;
-	label: string;
-	last_alerted: string;
-	loki_url: string;
-	search_term: string;
-	value: string;
+interface Todo {
+  id: number;
+  title: string;
+  note?: string;
+  created: number;
+  done: boolean;
 }
 
-type AlertForm = {
-	loki_url: string;
-	label: string;
-	value: string;
-	search_term: string;
-	discord_webhook: string;
-	[key: string]: string;
-};
+const STORAGE_KEY = "todos-v1";
 
-const BASE_URL = import.meta.env.VITE_API_BASE_URL;
+export default function App() {
+  const [todos, setTodos] = useState<Todo[]>([]);
+  const [title, setTitle] = useState("");
+  const [note, setNote] = useState("");
+  const [showWarning, setShowWarning] = useState(true);
 
-function fetchAlerts(): Promise<Alert[]> {
-	return fetch(`${BASE_URL}/show-alerts`)
-		.then((res) => res.json())
-		.then((data) => data.alerts || []);
+  // Load todos from localStorage
+  useEffect(() => {
+    const stored = localStorage.getItem(STORAGE_KEY);
+    if (stored) {
+      try {
+        setTodos(JSON.parse(stored));
+      } catch {}
+    }
+  }, []);
+
+  // Save todos to localStorage
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(todos));
+  }, [todos]);
+
+  function handleAdd() {
+    if (!title.trim()) return;
+    setTodos([
+      ...todos,
+      {
+        id: Date.now(),
+        title: title.trim(),
+        note: note.trim() || undefined,
+        created: Date.now(),
+        done: false,
+      },
+    ]);
+    setTitle("");
+    setNote("");
+  }
+
+  function handleToggle(id: number) {
+    setTodos((prev) =>
+      prev.map((todo) =>
+        todo.id === id ? { ...todo, done: !todo.done } : todo
+      )
+    );
+  }
+
+  function handleDelete(id: number) {
+    setTodos((prev) => prev.filter((todo) => todo.id !== id));
+  }
+
+  return (
+    <main
+      className="min-h-screen w-full flex flex-col items-start justify-start bg-white text-black p-0"
+      style={{ fontFamily: 'Roboto Mono, monospace', letterSpacing: '0.05em' }}
+    >
+      <div className="w-full max-w-xl mx-auto mt-8 px-4">
+        <h1 className="text-4xl font-bold mb-4 tracking-wide select-none" style={{ fontFamily: 'Roboto Mono, monospace' }}>
+          Todo App
+        </h1>
+        {showWarning && (
+          <div className="mb-4 p-4 border border-red-400 bg-red-50 text-red-700 text-sm rounded" role="alert">
+            <strong>Warning:</strong> Your todos are saved in this browser's localStorage. Clearing cache or opening this site in another browser/device will result in loss of data.
+            <button
+              className="ml-4 px-2 py-1 text-xs border border-red-400 bg-white text-red-700 rounded hover:bg-red-100"
+              onClick={() => setShowWarning(false)}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+        <section className="flex flex-col gap-6">
+          <TodoInput
+            title={title}
+            note={note}
+            onTitleChange={(e: React.ChangeEvent<HTMLInputElement>) => setTitle(e.target.value)}
+            onNoteChange={(e: React.ChangeEvent<HTMLInputElement>) => setNote(e.target.value)}
+            onAdd={handleAdd}
+          />
+          <TodoList todos={todos} onToggle={handleToggle} onDelete={handleDelete} />
+        </section>
+
+      </div>
+    </main>
+  );
 }
-
-const App: React.FC = () => {
-	const [alerts, setAlerts] = React.useState<Alert[]>([]);
-	const [loading, setLoading] = React.useState(true);
-	const [error, setError] = React.useState<string | null>(null);
-	const [showModal, setShowModal] = React.useState(false);
-	const [form, setForm] = React.useState<AlertForm>({
-		loki_url: '',
-		label: '',
-		value: '',
-		search_term: '',
-		discord_webhook: '',
-	});
-	const [formError, setFormError] = React.useState<string | null>(null);
-	const [formLoading, setFormLoading] = React.useState(false);
-	const [editModalOpen, setEditModalOpen] = React.useState(false);
-	const [editForm, setEditForm] = React.useState<AlertForm>({
-		loki_url: '',
-		label: '',
-		value: '',
-		search_term: '',
-		discord_webhook: '',
-	});
-	const [editFormError, setEditFormError] = React.useState<string | null>(null);
-	const [editFormLoading, setEditFormLoading] = React.useState(false);
-	const [editAlertId, setEditAlertId] = React.useState<number | null>(null);
-
-	React.useEffect(() => {
-		fetchAlerts()
-			.then(setAlerts)
-			.catch(() => setError('Failed to load alerts'))
-			.finally(() => setLoading(false));
-	}, []);
-
-	function handleOpenModal() {
-		setShowModal(true);
-		setForm({
-			loki_url: '',
-			label: '',
-			value: '',
-			search_term: '',
-			discord_webhook: '',
-		});
-		setFormError(null);
-	}
-
-	function handleCloseModal() {
-		setShowModal(false);
-		setFormError(null);
-	}
-
-	function handleChange(e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) {
-		setForm({ ...form, [e.target.name]: e.target.value });
-	}
-
-	async function handleCreateAlert(e: React.FormEvent) {
-		e.preventDefault();
-		setFormError(null);
-		setFormLoading(true);
-		// Validate required fields
-		const required = ['loki_url', 'label', 'value', 'search_term', 'discord_webhook'];
-		if (!required.every((f) => form[f])) {
-			setFormError('Please fill all fields.');
-			setFormLoading(false);
-			return;
-		}
-		try {
-			const res = await fetch(`${BASE_URL}/create-alert`, {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify(form),
-			});
-			if (!res.ok) {
-				const data = await res.json();
-				setFormError(data.error || 'Failed to create alert');
-				setFormLoading(false);
-				return;
-			}
-			setShowModal(false);
-			setFormLoading(false);
-			// Refresh alerts
-			setLoading(true);
-			fetchAlerts()
-				.then(setAlerts)
-				.catch(() => setError('Failed to load alerts'))
-				.finally(() => setLoading(false));
-		} catch (err) {
-			setFormError('Failed to create alert');
-			setFormLoading(false);
-		}
-	}
-        
-	async function handleDeleteAlert(_id: number) {
-		setLoading(true);
-		try {
-			// Optionally handle error response
-			fetchAlerts()
-				.then(setAlerts)
-				.catch(() => setError('Failed to load alerts'))
-				.finally(() => setLoading(false));
-		} catch (err) {
-			setError('Failed to delete alert');
-			setLoading(false);
-		}
-	}
-
-	function handleEditAlert(alert: Alert) {
-		setEditAlertId(alert.id);
-		setEditForm({
-			loki_url: alert.loki_url,
-			label: alert.label,
-			value: alert.value,
-			search_term: alert.search_term,
-			discord_webhook: alert.discord_webhook,
-		});
-		setEditFormError(null);
-		setEditModalOpen(true);
-	}
-
-	function handleEditFormChange(e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) {
-		setEditForm({ ...editForm, [e.target.name]: e.target.value });
-	}
-
-	function handleCloseEditModal() {
-		setEditModalOpen(false);
-		setEditFormError(null);
-		setEditAlertId(null);
-	}
-
-	async function handleEditFormSubmit(e: React.FormEvent) {
-		e.preventDefault();
-		setEditFormError(null);
-		setEditFormLoading(true);
-		if (!editAlertId) {
-			setEditFormError('No alert selected');
-			setEditFormLoading(false);
-			return;
-		}
-		try {
-			const res = await fetch(`${BASE_URL}/edit-alert/${editAlertId}`, {
-				method: 'PUT',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify(editForm),
-			});
-			if (!res.ok) {
-				const data = await res.json();
-				setEditFormError(data.error || 'Failed to edit alert');
-				setEditFormLoading(false);
-				return;
-			}
-			setEditModalOpen(false);
-			setEditFormLoading(false);
-			setEditAlertId(null);
-			// Refresh alerts
-			setLoading(true);
-			fetchAlerts()
-				.then(setAlerts)
-				.catch(() => setError('Failed to load alerts'))
-				.finally(() => setLoading(false));
-		} catch (err) {
-			setEditFormError('Failed to edit alert');
-			setEditFormLoading(false);
-		}
-	}
-
-	return (
-		<div className="min-h-screen bg-gray-50 w-full">
-			<div className="w-full p-4">
-				<AlertsHeader onCreate={handleOpenModal} />
-				{loading ? (
-					<div className="text-gray-400 text-center py-8">Loading alerts...</div>
-				) : error ? (
-					<div className="text-red-400 text-center py-8">{error}</div>
-				) : (
-					<AlertsSection alerts={alerts} onDelete={handleDeleteAlert} onEdit={handleEditAlert} />
-				)}
-			</div>
-			<CreateAlertModal
-				open={showModal}
-				form={form}
-				formError={formError}
-				formLoading={formLoading}
-				onChange={handleChange}
-				onClose={handleCloseModal}
-				onSubmit={handleCreateAlert}
-			/>
-			<EditAlertModal
-				open={editModalOpen}
-				form={editForm}
-				formError={editFormError}
-				formLoading={editFormLoading}
-				onChange={handleEditFormChange}
-				onClose={handleCloseEditModal}
-				onSubmit={handleEditFormSubmit}
-				alertId={editAlertId}
-			/>
-		</div>
-	);
-};
-
-
-export default App;
